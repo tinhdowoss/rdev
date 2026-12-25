@@ -217,6 +217,7 @@ impl Keyboard {
                 name: None,
                 unicode: Vec::new(),
                 is_dead: true,
+                is_text: false,
             });
         }
         if ret == xlib::NoSymbol {
@@ -243,6 +244,7 @@ impl Keyboard {
             name: String::from_utf8(buf[..len].to_vec()).ok(),
             unicode: Vec::new(),
             is_dead: false,
+            is_text: false,
         })
     }
 

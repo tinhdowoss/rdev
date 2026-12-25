@@ -23,6 +23,7 @@ use winapi::{
 
 static mut GLOBAL_CALLBACK: Option<Box<dyn FnMut(Event) -> Option<Event>>> = None;
 static mut GET_KEY_UNICODE: bool = true;
+static mut LATER_HOOKS_FIRST: bool = false;
 
 lazy_static::lazy_static! {
     static ref CUR_HOOK_THREAD_ID: Mutex<DWORD> = Mutex::new(0);
@@ -36,6 +37,15 @@ pub fn set_get_key_unicode(b: bool) {
     }
 }
 
+/// Let keyboard hooks installed before ours (input methods such as Unikey or
+/// EVKey) see a key press first. A press that one of them consumes is not passed
+/// to the grab callback; the text it sends instead comes back through the hook.
+pub fn set_later_hooks_first(b: bool) {
+    unsafe {
+        LATER_HOOKS_FIRST = b;
+    }
+}
+
 pub fn set_event_popup(b: bool) {
     KEYBOARD.lock().unwrap().set_event_popup(b);
 }
@@ -44,11 +54,27 @@ unsafe fn raw_callback(
     code: i32,
     param: usize,
     lpdata: isize,
+    is_keyboard: bool,
     f_get_extra_data: impl FnOnce(isize) -> ULONG_PTR,
 ) -> isize {
+    let hook_code = code;
     if code == HC_ACTION {
         let (opt, code) = convert(param, lpdata);
         if let Some(event_type) = opt {
+            // Releases always reach the callback, so a key it pressed is never left down.
+            let next_result = if is_keyboard
+                && LATER_HOOKS_FIRST
+                && matches!(event_type, EventType::KeyPress(_))
+            {
+                let result = CallNextHookEx(null_mut(), hook_code, param, lpdata);
+                if result != 0 {
+                    // Consumed by another hook, e.g. an input method composing text.
+                    return result;
+                }
+                Some(result)
+            } else {
+                None
+            };
             let unicode = if GET_KEY_UNICODE {
                 match &event_type {
                     EventType::KeyPress(_key) => match (*KEYBOARD).lock() {
@@ -78,19 +104,22 @@ unsafe fn raw_callback(
                     return 1;
                 }
             }
+            if let Some(result) = next_result {
+                return result;
+            }
         }
     }
-    CallNextHookEx(null_mut(), code, param, lpdata)
+    CallNextHookEx(null_mut(), hook_code, param, lpdata)
 }
 
 unsafe extern "system" fn raw_callback_mouse(code: i32, param: usize, lpdata: isize) -> isize {
-    raw_callback(code, param, lpdata, |data: isize| unsafe {
+    raw_callback(code, param, lpdata, false, |data: isize| unsafe {
         (*(data as PMOUSEHOOKSTRUCT)).dwExtraInfo
     })
 }
 
 unsafe extern "system" fn raw_callback_keyboard(code: i32, param: usize, lpdata: isize) -> isize {
-    raw_callback(code, param, lpdata, |data: isize| unsafe {
+    raw_callback(code, param, lpdata, true, |data: isize| unsafe {
         (*(data as PKBDLLHOOKSTRUCT)).dwExtraInfo
     })
 }

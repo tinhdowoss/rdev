@@ -337,6 +337,9 @@ pub struct UnicodeInfo {
     pub name: Option<String>,
     pub unicode: Vec<u16>,
     pub is_dead: bool,
+    /// The text was carried by a synthesized event (for example one posted by an
+    /// input method) instead of coming from the keyboard layout for the key.
+    pub is_text: bool,
 }
 
 /// When events arrive from the OS they get some additional information added from

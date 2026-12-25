@@ -214,6 +214,7 @@ impl Keyboard {
                     name: None,
                     unicode: Vec::new(),
                     is_dead: true,
+                    is_text: false,
                 })
             } else {
                 None
@@ -239,6 +240,7 @@ impl Keyboard {
             name: String::from_utf16(&unicode).ok(),
             unicode,
             is_dead: false,
+            is_text: false,
         })
     }
 

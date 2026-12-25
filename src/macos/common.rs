@@ -47,7 +47,53 @@ unsafe fn event_unicode(cg_event: &CGEvent) -> Option<UnicodeInfo> {
         name: Some(name),
         unicode: chars[..length].to_vec(),
         is_dead: false,
+        is_text: true,
     })
+}
+
+// CGEventField values, see CGEventTypes.h.
+const EVENT_SOURCE_UNIX_PROCESS_ID: u32 = 41;
+const EVENT_SOURCE_STATE_ID: u32 = 45;
+// CGEventSourceStateID for events from the keyboard itself.
+const HID_SYSTEM_STATE: i64 = 1;
+
+/// Whether a key event was posted by another process (such as an input method)
+/// instead of coming from the keyboard.
+fn is_synthesized(cg_event: &CGEvent) -> bool {
+    let state_id = cg_event.get_integer_value_field(EVENT_SOURCE_STATE_ID);
+    let pid = cg_event.get_integer_value_field(EVENT_SOURCE_UNIX_PROCESS_ID);
+    state_id != HID_SYSTEM_STATE && pid != std::process::id() as i64
+}
+
+/// Text that an input method put in a key event, if this event carries any.
+///
+/// Vietnamese input methods (MKey, OpenKey, EVKey, GoTiengViet, ...) delete what
+/// was typed and post the composed text in synthesized key events. Some post it
+/// with key code 0, others with the key code of the key that was pressed.
+unsafe fn input_method_text(code: u32, cg_event: &CGEvent) -> Option<UnicodeInfo> {
+    let flags = cg_event.get_flags();
+    if flags.intersects(CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagControl) {
+        // A shortcut, not text.
+        return None;
+    }
+    let info = event_unicode(cg_event)?;
+    let text = info.name.as_deref()?;
+    if text.is_empty()
+        || text
+            .chars()
+            .any(|c| c.is_control() || ('\u{F700}'..='\u{F8FF}').contains(&c))
+    {
+        // Backspace, Return, arrows and other function keys keep their key code.
+        return None;
+    }
+    // MKey posts key code 0 with a hardware-like source, so keep accepting it when
+    // the text is not what the A key types.
+    let legacy_key_code_0 = code == 0 && !(text.is_ascii() && text.len() == 1);
+    if is_synthesized(cg_event) || legacy_key_code_0 {
+        Some(info)
+    } else {
+        None
+    }
 }
 
 pub type CFMachPortRef = *const c_void;
@@ -280,11 +326,9 @@ pub unsafe fn convert(
                     None
                 } else {
                     let flags = cg_event.get_flags();
-                    let layout_unicode = keyboard_state.create_unicode_for_key(code, flags);
-                    let s = if code == 0 {
-                        event_unicode(cg_event).or(layout_unicode)
-                    } else {
-                        layout_unicode
+                    let s = match input_method_text(code, cg_event) {
+                        Some(text) => Some(text),
+                        None => keyboard_state.create_unicode_for_key(code, flags),
                     };
                     // if s.is_none() {
                     //     s = Some(key_to_name(_k).to_owned())

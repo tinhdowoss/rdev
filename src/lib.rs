@@ -381,7 +381,8 @@ pub use crate::windows::set_mouse_extra_info;
 pub use crate::windows::{exit_grab, grab as _grab, is_grabbed};
 #[cfg(target_os = "windows")]
 pub use crate::windows::{
-    is_unicode_packet_enabled, set_event_popup, set_get_key_unicode, set_unicode_packet_enabled,
+    is_unicode_packet_enabled, set_event_popup, set_get_key_unicode, set_later_hooks_first,
+    set_unicode_packet_enabled,
 };
 
 /// Grabbing global events. In the callback, returning None ignores the event
